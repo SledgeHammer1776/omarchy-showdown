@@ -27,6 +27,24 @@ A rotating card deck for your Omarchy bar. Showdown changes your theme on a time
 | Right | Next background |
 | Middle | Next theme |
 
+## Screenshots
+
+The card-deck icon in the bar:
+
+![Showdown bar icon](screenshots/bar-icon.png)
+
+The shuffle animation on the bar icon:
+
+![Shuffle animation](screenshots/shuffle-animation.gif)
+
+| Panel: rotation and previews | Features |
+| --- | --- |
+| ![Panel with theme and background rotation and previews](screenshots/panel.png) | ![Features toggles](screenshots/features.png) |
+
+| Daily Deal: 5 cards dealt | Daily Deal: 3 kept |
+| --- | --- |
+| ![Daily Deal with 5 dealt cards](screenshots/daily-deal-5-cards.png) | ![Daily Deal with the 3 kept cards](screenshots/daily-deal-3-kept.png) |
+
 ## Install
 
 ```sh
@@ -84,7 +102,7 @@ omarchy plugin remove io.github.sledgehammer1776.showdown
 
 ## Credits
 
-Built by Gregory (SledgeHammer1776) with help from Grok Bot.
+Built by Sledge Hammer (SledgeHammer1776) with help from Grok Bot.
 
 ## License
 
