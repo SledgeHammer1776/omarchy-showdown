@@ -95,31 +95,87 @@ bg_secs=$(to_seconds "$bg_interval" 300)
 lastBg=0; lastTheme=0; wasPaused=false; themeIntervalSeen=""; bgIntervalSeen=""
 seenBg=""; seenTheme=""; wasPinned=false; lastDayPart=""
 nextTheme=""; nextThemeKey=""
-load_state() {
+# State is stored as JSON and read back as data with jq. It is never sourced or
+# evaluated, so theme names or wallpaper paths containing $(...), backticks,
+# quotes, semicolons or newlines stay plain text. Files written by older
+# versions (raw key=value lines) are read line by line as data and rewritten as
+# JSON on the next save.
+STATE_KEYS=(lastBg lastTheme wasPaused themeIntervalSeen bgIntervalSeen seenBg seenTheme wasPinned lastDayPart nextTheme nextThemeKey)
+reset_state() {
   lastBg=0; lastTheme=0; wasPaused=false; themeIntervalSeen=""; bgIntervalSeen=""
   seenBg=""; seenTheme=""; wasPinned=false; lastDayPart=""
   nextTheme=""; nextThemeKey=""
-  [[ -f $STATE ]] && source "$STATE"
+}
+set_state_value() {
+  # $1 = key, $2 = literal value. Only known keys are accepted.
+  case "$1" in
+    lastBg) lastBg=$2 ;;
+    lastTheme) lastTheme=$2 ;;
+    wasPaused) wasPaused=$2 ;;
+    themeIntervalSeen) themeIntervalSeen=$2 ;;
+    bgIntervalSeen) bgIntervalSeen=$2 ;;
+    seenBg) seenBg=$2 ;;
+    seenTheme) seenTheme=$2 ;;
+    wasPinned) wasPinned=$2 ;;
+    lastDayPart) lastDayPart=$2 ;;
+    nextTheme) nextTheme=$2 ;;
+    nextThemeKey) nextThemeKey=$2 ;;
+  esac
+}
+load_state_json() {
+  local k v
+  jq -e 'type == "object"' "$STATE" >/dev/null 2>&1 || return 0
+  for k in "${STATE_KEYS[@]}"; do
+    # Values are emitted NUL-terminated so trailing newlines survive; command
+    # substitution would strip them, so read directly into the variable.
+    IFS= read -r -d '' v < <(jq -j --arg k "$k" '.[$k] // empty | if type == "string" then . else tostring end | . + "\u0000"' "$STATE" 2>/dev/null) || v=""
+    set_state_value "$k" "$v"
+  done
+}
+load_state_legacy() {
+  # Old format: one key=value per line, written without sourcing-safe quoting.
+  # Read as text only. nextThemeKey was written in double quotes; strip one
+  # matching pair. Unknown keys are ignored.
+  local line key val
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ $line == *=* ]] || continue
+    key=${line%%=*}
+    val=${line#*=}
+    if [[ $key == nextThemeKey && $val == \"*\" && ${#val} -ge 2 ]]; then
+      val=${val:1:${#val}-2}
+    fi
+    set_state_value "$key" "$val"
+  done <"$STATE"
+}
+load_state() {
+  reset_state
+  if [[ -f $STATE ]]; then
+    if [[ $(head -c 4096 "$STATE" | sed 's/^[[:space:]]*//' | head -c 1) == "{" ]]; then
+      load_state_json
+    else
+      load_state_legacy
+    fi
+  fi
   [[ $lastBg =~ ^[0-9]+$ ]] || lastBg=0
   [[ $lastTheme =~ ^[0-9]+$ ]] || lastTheme=0
 }
 
+write_state_file() {
+  jq -n \
+    --arg lastBg "$lastBg" --arg lastTheme "$lastTheme" --arg wasPaused "$wasPaused" \
+    --arg themeIntervalSeen "$themeIntervalSeen" --arg bgIntervalSeen "$bgIntervalSeen" \
+    --arg seenBg "$seenBg" --arg seenTheme "$seenTheme" --arg wasPinned "$wasPinned" \
+    --arg lastDayPart "$lastDayPart" --arg nextTheme "$nextTheme" --arg nextThemeKey "$nextThemeKey" \
+    '{format:"showdown-state-v2", lastBg:$lastBg, lastTheme:$lastTheme, wasPaused:$wasPaused,
+      themeIntervalSeen:$themeIntervalSeen, bgIntervalSeen:$bgIntervalSeen, seenBg:$seenBg,
+      seenTheme:$seenTheme, wasPinned:$wasPinned, lastDayPart:$lastDayPart,
+      nextTheme:$nextTheme, nextThemeKey:$nextThemeKey}' >"$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+}
+
 save_state() {
   seenBg=$(current_bg_path); seenTheme=$(current_theme)
-  cat >"$STATE.tmp" <<EOF
-lastBg=$lastBg
-lastTheme=$lastTheme
-wasPaused=$wasPaused
-themeIntervalSeen=$theme_interval
-bgIntervalSeen=$bg_interval
-seenBg=$seenBg
-seenTheme=$seenTheme
-wasPinned=$pinned
-lastDayPart=$lastDayPart
-nextTheme=$nextTheme
-nextThemeKey="${nextThemeKey//\"/}"
-EOF
-  mv "$STATE.tmp" "$STATE"
+  themeIntervalSeen=$theme_interval; bgIntervalSeen=$bg_interval; wasPinned=$pinned
+  write_state_file
 }
 
 # ---- themes and backgrounds ----------------------------------------------
@@ -251,7 +307,7 @@ theme_is_eligible() {
 save_next_theme() {
   # Persist only the upcoming-theme choice, leaving the tick's own markers alone.
   [[ -f $STATE ]] || return 0
-  { grep -vE '^(nextTheme|nextThemeKey)=' "$STATE"; echo "nextTheme=$nextTheme"; echo "nextThemeKey=\"${nextThemeKey//\"/}\""; } >"$STATE.nt" && mv "$STATE.nt" "$STATE"
+  write_state_file
 }
 ensure_next_theme() {
   local key; key=$(theme_choice_key)
