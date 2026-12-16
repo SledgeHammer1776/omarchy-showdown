@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.sledgehammer1776.showdown",
   "name": "Showdown",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "Sledge Hammer (SledgeHammer1776)",
   "description": "Showdown: a rotating card deck for your Omarchy bar. Rotates themes and the current theme's backgrounds on timers, with a playlist, history & pin, game mode, previews and an optional Daily Deal.",
   "kinds": [
