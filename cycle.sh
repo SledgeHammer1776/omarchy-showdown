@@ -58,7 +58,7 @@ settings_json=$(jq -c --arg id "$ID" '
   | map(select(type == "object" and .id == $id)) | .[0] // {}' "$CONFIG" 2>/dev/null)
 [[ -n $settings_json ]] || settings_json='{}'
 
-get_setting() { jq -r --arg k "$1" '.[$k] // empty | if type == "array" or type == "object" then tojson else . end' <<<"$settings_json" 2>/dev/null; }
+get_setting() { jq -r --arg k "$1" 'if has($k) and .[$k] != null then .[$k] else empty end | if type == "array" or type == "object" then tojson else . end' <<<"$settings_json" 2>/dev/null; }
 bool_setting() { local v; v=$(get_setting "$1"); [[ $v == true || $v == false ]] && echo "$v" || echo "$2"; }
 
 theme_interval=$(get_setting themeInterval); theme_interval=${theme_interval:-1h}
