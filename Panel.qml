@@ -170,6 +170,7 @@ Panel {
     refreshTimer.restart()
   }
 
+  // Newly installed themes are added automatically by the helper.
   // Playlist: turning a theme off when everything is on starts a list of all
   // the others; turning the last missing one back on clears the list (= all).
   function toggleTheme(id) {
@@ -239,6 +240,7 @@ Panel {
   }
 
   onOpenedChanged: if (opened) { refreshProc.running = true }
+  Component.onCompleted: refreshProc.running = true
 
   Timer {
     id: timeWriteTimer

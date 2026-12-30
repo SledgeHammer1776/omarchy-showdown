@@ -10,7 +10,7 @@ A rotating card deck for your Omarchy bar. Showdown changes your theme on a time
 - **Background rotation** from the current theme only: Off, 1, 3, 5, 10 or 15 min.
 - **Sequential or random order**, with a stable "next theme" preview that matches what actually comes next.
 - **Pause**, plus **Next theme now** and **Next background now** buttons.
-- **Playlist**: choose which themes take part in rotation. With none picked, every theme rotates.
+- **Playlist**: choose which themes take part in rotation. With none picked, every theme rotates. Newly installed themes are switched on automatically; themes you switch off stay off.
 - **History & pin**: keeps your last 20 looks, with Previous theme and Previous background buttons, and a pin that freezes the current look.
 - **Game mode**: pauses rotation while apps you choose are running (Dolphin emulator by default; add others such as Steam).
 - **Thumbnails / previews**: see the current look, the next background and the next theme, plus the current theme's backgrounds.
@@ -70,7 +70,7 @@ All settings live in the `io.github.sledgehammer1776.showdown` entry of `~/.conf
 | `themeOrder` | `sequential`, `random` | `sequential` |
 | `paused` | `true`, `false` | `false` |
 | `featurePlaylist` | `true`, `false` | `true` |
-| `playlist` | list of theme names; `[]` = all themes | `[]` |
+| `playlist` | list of theme names; `[]` = all themes; newly installed themes are added automatically | `[]` |
 | `featureGameMode` | `true`, `false` | `true` |
 | `gameApps` | list of window classes, e.g. `["dolphin-emu", "steam"]` | `["dolphin-emu"]` |
 | `featureHistory` | `true`, `false` | `true` |

@@ -415,6 +415,163 @@ cached_preview() {
   if [[ -n $p ]]; then echo "$p"; else theme_preview "$1"; fi
 }
 
+# ---- newly installed themes ------------------------------------------------
+# Remember every installed theme, including ones the user switched off, so only
+# themes installed since the previous check are added to a custom playlist.
+# Kept outside shell.json because the panel saves its whole settings entry.
+KNOWN_THEMES="$STATE_DIR/known-themes.json"
+themes_synced=false
+
+sync_new_themes() {
+  [[ $themes_synced == false ]] || return 0
+  themes_synced=true
+  [[ -f $CONFIG ]] || return 0
+  local work
+  work=$(mktemp -d "$STATE_DIR/.theme-sync.XXXXXX") || return 0
+  _sync_new_themes "$work"
+  rm -rf "$work"
+  return 0
+}
+
+_sync_new_themes() {
+  local work=$1 initial=false attempt target tmpcfg shown updated ipc_result use_shell
+  local live=false
+  # A failed or empty listing must not erase the remembered set, or previously
+  # disabled themes would later be treated as new and switched back on.
+  ( set -o pipefail; list_themes ) >"$work/installed.txt" || return 0
+  [[ -s $work/installed.txt ]] || return 0
+  jq -Rsc 'split("\n") | map(select(length > 0)) | unique' "$work/installed.txt" >"$work/installed.json" || return 0
+
+  if [[ -e $KNOWN_THEMES ]]; then
+    if ! jq -e 'type == "array" and all(.[]; type == "string")' "$KNOWN_THEMES" >/dev/null 2>&1; then
+      log "could not read known themes; leaving playlist unchanged"
+      return 0
+    fi
+    cp "$KNOWN_THEMES" "$work/known.json" || return 0
+  else
+    # First run: keep all existing on/off choices.
+    initial=true
+    cp "$work/installed.json" "$work/known.json" || return 0
+  fi
+
+  if [[ $initial == false ]] && jq -e --slurpfile installed "$work/installed.json" '. == $installed[0]' "$work/known.json" >/dev/null 2>&1; then
+    return 0
+  fi
+
+  if [[ $CONFIG == "$HOME/.config/omarchy/shell.json" && "${SLEDGE_NO_UI:-0}" != 1 ]] && command -v omarchy-shell >/dev/null 2>&1; then
+    live=true
+  fi
+
+  cat >"$work/update.jq" <<'JQ'
+  [
+    ((.bar | if type == "object" then .layout else null end) as $layout
+      | if ($layout | type) == "object" then
+          ($layout | keys_unsorted[]) as $section
+          | $layout[$section] as $items
+          | if ($items | type) == "array" then
+              (range(0; $items | length)) as $i
+              | $items[$i] as $e
+              | select(($e | type) == "object" and $e.id == $id)
+              | ["bar", "layout", $section, $i]
+            else empty end
+        else empty end),
+    (.plugins as $ps
+      | if ($ps | type) == "array" then
+          (range(0; $ps | length)) as $i
+          | $ps[$i] as $e
+          | select(($e | type) == "object" and $e.id == $id)
+          | ["plugins", $i]
+        else empty end)
+  ][0] as $path
+  | if $path == null then error("Showdown settings not found") else . end
+  | getpath($path) as $entry
+  | (if $entry.playlist == null then [] else $entry.playlist end) as $pl
+  | if ($pl | type) != "array" then error("playlist is not an array") else . end
+  | ($installed[0] - $known[0]) as $new
+  | (if ($pl | length) > 0
+     then [$new[] as $t | select(($pl | index($t)) == null) | $t]
+     else [] end) as $add
+  | {
+      added: $add,
+      playlist: ($pl + $add),
+      config: (if ($add | length) > 0 then setpath($path + ["playlist"]; $pl + $add) else . end)
+    }
+JQ
+
+  for attempt in 1 2 3; do
+    cp "$CONFIG" "$work/before.json" || return 0
+    if ! jq -e -s 'length == 1 and (.[0] | type) == "object"' "$work/before.json" >/dev/null 2>&1; then
+      log "could not read shell.json; will retry checking for new themes"
+      return 0
+    fi
+    cp "$work/before.json" "$work/source.json" || return 0
+    use_shell=false
+
+    jq -c --arg id "$ID" --slurpfile installed "$work/installed.json" --slurpfile known "$work/known.json" \
+      -f "$work/update.jq" "$work/source.json" >"$work/result.json" 2>/dev/null || {
+        log "could not update theme playlist; will retry checking for new themes"
+        return 0
+      }
+
+    if [[ $live == true ]] && jq -e '(.added | length) > 0' "$work/result.json" >/dev/null; then
+      shown=$(timeout 3 omarchy-shell shell listShellConfig 2>/dev/null) || shown=""
+      if [[ -n $shown ]] && jq -e --arg id "$ID" --slurpfile installed "$work/installed.json" --slurpfile known "$work/known.json" \
+           -f "$work/update.jq" <<<"$shown" >/dev/null 2>&1; then
+        printf '%s\n' "$shown" >"$work/source.json"
+        jq -c --arg id "$ID" --slurpfile installed "$work/installed.json" --slurpfile known "$work/known.json" \
+          -f "$work/update.jq" "$work/source.json" >"$work/result.json" || return 0
+        use_shell=true
+      fi
+    fi
+
+    if jq -e '(.added | length) > 0' "$work/result.json" >/dev/null; then
+      cp -p "$CONFIG" "$STATE_DIR/shell.json.before-new-themes" || return 0
+      jq '.config' "$work/result.json" >"$work/next.json" || return 0
+      jq -e 'type == "object"' "$work/next.json" >/dev/null 2>&1 || return 0
+      cmp -s "$work/before.json" "$CONFIG" || continue
+
+      if [[ $use_shell == true ]]; then
+        # The running shell compares its current configuration before saving,
+        # updating the panel immediately and preserving theme-specific layouts.
+        updated=$(jq -c . "$work/next.json") || return 0
+        ipc_result=$(timeout 3 omarchy-shell shell setShellConfig "$shown" "$updated" 2>/dev/null) || ipc_result=""
+        if [[ $ipc_result == changed ]]; then continue; fi
+        if [[ $ipc_result != ok ]]; then
+          log "could not save new themes through the shell; will retry"
+          return 0
+        fi
+      else
+        target=$(readlink -f "$CONFIG" 2>/dev/null) || return 0
+        [[ -n $target ]] || return 0
+        tmpcfg=$(mktemp "$target.XXXXXX") || return 0
+        if ! cp -p "$target" "$tmpcfg" || ! cat "$work/next.json" >"$tmpcfg"; then
+          rm -f "$tmpcfg"; return 0
+        fi
+        if ! cmp -s "$work/before.json" "$CONFIG"; then
+          rm -f "$tmpcfg"; continue
+        fi
+        if ! mv -f "$tmpcfg" "$target"; then
+          rm -f "$tmpcfg"; return 0
+        fi
+        if [[ $live == true ]]; then
+          timeout 3 omarchy-shell shell reloadConfig >/dev/null 2>&1 || true
+        fi
+      fi
+      mapfile -t playlist < <(jq -r '.playlist[]' "$work/result.json")
+      log "new themes added to playlist: $(jq -r '.added | join(", ")' "$work/result.json")"
+    elif [[ $use_shell == true ]]; then
+      mapfile -t playlist < <(jq -r '.playlist[]' "$work/result.json")
+    fi
+
+    if ! cp "$work/installed.json" "$work/save.json" || ! mv -f "$work/save.json" "$KNOWN_THEMES"; then
+      log "could not save known themes"
+    fi
+    return 0
+  done
+  log "shell.json kept changing; will retry checking for new themes"
+  return 0
+}
+
 # ---- status ---------------------------------------------------------------
 
 deal_status_json() {
@@ -442,6 +599,7 @@ deal_status_json() {
 }
 
 write_status() {
+  sync_new_themes
   local hold=${1:-}
   local cur_theme cur_bg; cur_theme=$(current_theme); cur_bg=$(current_bg_path)
   local nb=""; nb=$(next_bg_path 2>/dev/null)
@@ -457,7 +615,7 @@ write_status() {
   themes_json=$(jq -Rcn --arg pl "$pl" '
     ($pl | split("\n") | map(select(length > 0))) as $p
     | [ inputs | select(length > 0) | split("\t")
-        | {id: .[0], mode: .[1], preview: (.[2] // ""), included: (($p | length) == 0 or ($p | index(.[0])) != null)} ]' "$CACHE")
+        | {id: .[0], mode: .[1], preview: (.[2] // ""), included: (($p | length) == 0 or (.[0] as $themeId | any($p[]; . == $themeId)))} ]' "$CACHE")
   local bgs_json
   bgs_json=$(theme_backgrounds | jq -R . | jq -cs .)
   local hist_n=0; [[ -s $HIST ]] && hist_n=$(wc -l <"$HIST")
@@ -654,6 +812,10 @@ else
 fi
 
 load_state
+
+case "$cmd" in
+  tick|status|next-theme|eligible|deal|redeal) sync_new_themes ;;
+esac
 
 case "$cmd" in
   tick)
