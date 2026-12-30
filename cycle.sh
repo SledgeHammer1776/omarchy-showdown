@@ -533,10 +533,10 @@ JQ
       if [[ $use_shell == true ]]; then
         # The running shell compares its current configuration before saving,
         # updating the panel immediately and preserving theme-specific layouts.
-        updated=$(jq -c . "$work/next.json") || return 0
-        ipc_result=$(timeout 3 omarchy-shell shell setShellConfig "$shown" "$updated" 2>/dev/null) || ipc_result=""
-        if [[ $ipc_result == changed ]]; then continue; fi
-        if [[ $ipc_result != ok ]]; then
+        # Save through the official bar CLI so the running shell and panel
+        # pick up the new playlist immediately.
+        updated=$(jq -c '.playlist' "$work/result.json") || return 0
+        if ! timeout 10 omarchy bar set "$ID" playlist "$updated" --json >/dev/null 2>&1; then
           log "could not save new themes through the shell; will retry"
           return 0
         fi
